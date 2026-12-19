@@ -1,0 +1,12 @@
+.vscode/
+dist/
+.ufbt/
+__pycache__/
+
+# Secrets: encrypted vault and import files must never be committed
+*.tvi
+*.tv
+*.tv.tmp
+
+# macOS
+.DS_Store
