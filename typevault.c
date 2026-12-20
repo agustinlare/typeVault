@@ -1,26 +1,15 @@
-// TypeVault: PIN -> chip-bound encrypted vault -> pick an entry -> types it over USB HID.
+// TypeVault: chip-bound encrypted vault -> pick an entry -> types it over USB HID.
 #include <furi.h>
 #include <furi_hal.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
-#include <gui/modules/text_input.h>
 #include "vault.h"
-
-#define PIN_MIN 6
-#define PIN_MAX 32
-
-typedef enum {
-    ViewList,
-    ViewPin,
-} TvView;
 
 typedef struct {
     ViewDispatcher* vd;
     Submenu* menu;
-    TextInput* pin_input;
     TvVault vault;
-    char pin[PIN_MAX + 1];
 } TvApp;
 
 static int tv_type(const TvEntry* e) { // returns keys sent, -1 if no USB host
@@ -60,61 +49,34 @@ static void tv_select(void* ctx, uint32_t index) {
     submenu_set_header(app->menu, msg);
 }
 
-static void tv_ask_pin(TvApp* app, const char* header);
-
 static void tv_show_list(TvApp* app, const char* header) {
-    submenu_reset(app->menu);
     submenu_set_header(app->menu, header);
     for(int i = 0; i < app->vault.n; i++)
         submenu_add_item(app->menu, app->vault.e[i].name, i, tv_select, app);
-    view_dispatcher_switch_to_view(app->vd, ViewList);
 }
 
-static void tv_pin_done(void* ctx) {
-    TvApp* app = ctx;
-    TvResult r = tv_vault_open(&app->vault, app->pin);
+// No PIN: the vault key comes only from this Flipper's chip key (empty PIN is passed to the KDF).
+static void tv_load(TvApp* app) {
+    TvResult r = tv_vault_open(&app->vault, "");
     const char* note = "TypeVault";
 
-    if(r == TvBadPin) {
-        memset(app->pin, 0, sizeof(app->pin));
-        tv_ask_pin(app, "PIN incorrecto");
-        return;
-    }
-    if(r == TvIoError) {
-        memset(app->pin, 0, sizeof(app->pin));
-        tv_ask_pin(app, "Boveda danada");
+    if(r == TvBadPin || r == TvIoError) {
+        tv_show_list(app, "Boveda danada"); // also: vault made with an old PIN, re-import
         return;
     }
     if(tv_import_exists()) {
-        TvResult ri = tv_vault_import(&app->vault, app->pin);
+        TvResult ri = tv_vault_import(&app->vault, "");
         note = (ri == TvOk)        ? "Importado OK" :
-               (ri == TvBadPin)    ? "Import: PIN distinto" :
+               (ri == TvBadPin)    ? "Import: datos danados" :
                (ri == TvErrRead)   ? "Import: no se lee" :
                (ri == TvErrParse)  ? "Import: datos mal" :
                (ri == TvErrCrypto) ? "Import: clave chip" :
                (ri == TvErrWrite)  ? "Import: no escribe" :
                                      "Import fallo";
-        if(r == TvNoVault && ri != TvOk) {
-            memset(app->pin, 0, sizeof(app->pin));
-            tv_ask_pin(app, note);
-            return;
-        }
     } else if(r == TvNoVault) {
-        memset(app->pin, 0, sizeof(app->pin));
-        tv_ask_pin(app, "Sin boveda: importa");
-        return;
+        note = "Sin boveda: importa";
     }
-    memset(app->pin, 0, sizeof(app->pin));
     tv_show_list(app, note);
-}
-
-static void tv_ask_pin(TvApp* app, const char* header) {
-    text_input_reset(app->pin_input);
-    text_input_set_header_text(app->pin_input, header);
-    text_input_set_minimum_length(app->pin_input, PIN_MIN);
-    text_input_set_result_callback(
-        app->pin_input, tv_pin_done, app, app->pin, sizeof(app->pin), true);
-    view_dispatcher_switch_to_view(app->vd, ViewPin);
 }
 
 static uint32_t tv_exit(void* ctx) {
@@ -127,21 +89,17 @@ int32_t typevault_app(void* p) {
     TvApp* app = calloc(1, sizeof(TvApp));
     app->vd = view_dispatcher_alloc();
     app->menu = submenu_alloc();
-    app->pin_input = text_input_alloc();
 
     view_set_previous_callback(submenu_get_view(app->menu), tv_exit);
-    view_set_previous_callback(text_input_get_view(app->pin_input), tv_exit);
-    view_dispatcher_add_view(app->vd, ViewList, submenu_get_view(app->menu));
-    view_dispatcher_add_view(app->vd, ViewPin, text_input_get_view(app->pin_input));
+    view_dispatcher_add_view(app->vd, 0, submenu_get_view(app->menu));
     Gui* gui = furi_record_open(RECORD_GUI);
     view_dispatcher_attach_to_gui(app->vd, gui, ViewDispatcherTypeFullscreen);
-    tv_ask_pin(app, "PIN (min 6)");
+    tv_load(app);
+    view_dispatcher_switch_to_view(app->vd, 0);
     view_dispatcher_run(app->vd);
 
-    view_dispatcher_remove_view(app->vd, ViewList);
-    view_dispatcher_remove_view(app->vd, ViewPin);
+    view_dispatcher_remove_view(app->vd, 0);
     submenu_free(app->menu);
-    text_input_free(app->pin_input);
     view_dispatcher_free(app->vd);
     furi_record_close(RECORD_GUI);
     memset(app, 0, sizeof(*app));

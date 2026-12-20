@@ -2,7 +2,7 @@
 """Builds import.tvi for the TypeVault Flipper app. Stdlib only. Format: see vault.c."""
 import argparse, getpass, hashlib, hmac, os, secrets, sys
 
-ITER = 20000
+ITER = 1  # no PIN, nothing secret to stretch; keep equal to STRETCH_ITER in vault.c
 SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&*+-_.=?@"
 
 
@@ -41,7 +41,7 @@ def unpack(blob: bytes, pin: bytes):
     salt, nonce, ct, tag = blob[4:20], blob[20:36], blob[36:-32], blob[-32:]
     ke, km = keys(pin, salt)
     if not hmac.compare_digest(tag, hmac.new(km, blob[:-32], hashlib.sha256).digest()):
-        sys.exit("wrong PIN or corrupted import file")
+        sys.exit("corrupted import file (or made with an older PIN-protected version)")
     parts = xor_stream(ke, nonce, ct).split(b"\0")
     recs = []
     for i in range(0, len(parts) - 1, 3):
@@ -69,12 +69,8 @@ def main():
     a = ap.parse_args()
     layout = "U" if a.layout == "us" else "E"
 
-    pin = getpass.getpass("PIN (same one you use on the Flipper): ").encode()
-    if len(pin) < 6:
-        sys.exit("PIN must have at least 6 characters")
+    pin = b""  # PIN removed: the vault is protected by the Flipper's chip key only
     recs = unpack(open(a.out, "rb").read(), pin) if os.path.exists(a.out) else []
-    if not recs and not os.path.exists(a.out) and getpass.getpass("Repeat PIN: ").encode() != pin:
-        sys.exit("PINs do not match")
 
     if a.gen:
         secret = "".join(secrets.choice(SAFE) for _ in range(a.length))

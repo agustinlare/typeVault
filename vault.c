@@ -16,7 +16,7 @@
 #define VAULT_PATH DIR_PATH "/vault.tv"
 #define TMP_PATH DIR_PATH "/vault.tv.tmp"
 #define IMPORT_PATH DIR_PATH "/import.tvi"
-#define STRETCH_ITER 20000 // keep equal to ITER in tools/typevault.py
+#define STRETCH_ITER 1 // no PIN, nothing secret to stretch; keep equal to ITER in tools/typevault.py
 #define BUF_MAX 4096
 
 
