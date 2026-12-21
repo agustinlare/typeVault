@@ -39,7 +39,8 @@ python3 tools/typevault.py Router --gen --length 24 --layout es
 
 Run it once per entry; each run adds to `import.tvi`. Then copy the file to
 `/ext/apps_data/typevault/import.tvi` on the Flipper (qFlipper or the CLI) and open TypeVault, which
-imports it. Delete `import.tvi` from your computer afterwards: it is not protected by anything.
+imports it. Each entry is a button with the first 4 letters of its name (12 per screen); the full
+name of the selected one is shown on top. Delete `import.tvi` from your computer afterwards: it is not protected by anything.
 
 Limits: 32 entries, names up to 23 characters, passwords up to 63 printable ASCII characters.
 On the `ES` layout `^` and `` ` `` are rejected (dead keys). The `ES` table follows Windows/Linux
@@ -65,7 +66,7 @@ Spanish keyboards; macOS Spanish uses other combinations for `@ # [ ] { } \ | ~`
 
 | File | Purpose |
 |---|---|
-| `typevault.c` | UI: entry list, USB typing |
+| `typevault.c` | UI: entry button grid, USB typing |
 | `vault.c` / `vault.h` | Crypto, vault and import file formats (documented at the top of `vault.c`) |
 | `keymap.h` | ASCII to HID key tables for `US` and `ES` |
 | `tools/typevault.py` | PC tool that builds `import.tvi` |
