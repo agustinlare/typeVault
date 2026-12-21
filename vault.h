@@ -35,4 +35,6 @@ bool tv_import_exists(void);
 TvResult tv_vault_open(TvVault* v, const char* pin);
 // Merges /ext/apps_data/typevault/import.tvi into the vault, saves it and wipes the import file.
 TvResult tv_vault_import(TvVault* v, const char* pin);
+// Entries are stored, and shown, in array order.
+TvResult tv_vault_save(TvVault* v, const char* pin);
 void tv_vault_wipe(TvVault* v);

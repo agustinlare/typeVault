@@ -19,6 +19,7 @@ typedef struct {
     const TvVault* vault;
     const char* msg; // shown instead of the selected name until the next key
     int sel;
+    int from; // original index of the entry being moved, -1 when not moving
 } TvGrid;
 
 static int tv_type(const TvEntry* e) { // returns keys sent, -1 if no USB host
@@ -55,7 +56,13 @@ static void tv_draw(Canvas* canvas, void* model) {
     const TvVault* v = g->vault;
     canvas_set_font(canvas, FontSecondary);
     // Full name on top: tells apart entries whose first 4 letters match.
-    canvas_draw_str(canvas, 1, 9, g->msg ? g->msg : v->n ? v->e[g->sel].name : "TypeVault");
+    const char* title = g->msg ? g->msg : v->n ? v->e[g->sel].name : "TypeVault";
+    char moving[TV_NAME + 8];
+    if(g->from >= 0) {
+        snprintf(moving, sizeof(moving), "Mover: %s", title);
+        title = moving;
+    }
+    canvas_draw_str(canvas, 1, 9, title);
 
     int rows = (v->n + COLS - 1) / COLS;
     int row = g->sel / COLS;
@@ -89,18 +96,73 @@ static int tv_move(int sel, int n, InputKey key) {
     return sel;
 }
 
+// Moves one entry, keeping the order of the rest: shifting it back to its old index undoes any path.
+static void tv_shift(TvVault* v, int from, int to) {
+    TvEntry e = v->e[from];
+    if(from < to) memmove(&v->e[from], &v->e[from + 1], (to - from) * sizeof(e));
+    if(from > to) memmove(&v->e[to + 1], &v->e[to], (from - to) * sizeof(e));
+    v->e[to] = e;
+    memset(&e, 0, sizeof(e));
+}
+
 static void tv_show(TvApp* app, const char* msg) {
     with_view_model(app->grid, TvGrid * g, { g->msg = msg; }, true);
 }
 
+// Ends the move: saves the new order, or puts the entry back on cancel or if saving fails.
+static void tv_drop(TvApp* app, int from, int sel, bool save) {
+    const char* msg = NULL;
+    if(save && sel != from) {
+        save = tv_vault_save(&app->vault, "") == TvOk;
+        msg = save ? "Orden guardado" : "No se pudo guardar";
+    }
+    with_view_model(
+        app->grid,
+        TvGrid * g,
+        {
+            if(!save) {
+                tv_shift(&app->vault, sel, from);
+                g->sel = from;
+            }
+            g->from = -1;
+            g->msg = msg;
+        },
+        true);
+}
+
 static bool tv_input(InputEvent* ev, void* ctx) {
     TvApp* app = ctx;
-    if(ev->key == InputKeyBack || app->vault.n == 0) return false;
+    if(app->vault.n == 0) return false;
+    int sel = 0;
+    int from = -1;
+    with_view_model(
+        app->grid,
+        TvGrid * g,
+        {
+            sel = g->sel;
+            from = g->from;
+        },
+        false);
+
+    if(from >= 0 && (ev->key == InputKeyBack || ev->key == InputKeyOk)) {
+        if(ev->type == InputTypeShort) tv_drop(app, from, sel, ev->key == InputKeyOk);
+        return true;
+    }
+    if(ev->key == InputKeyBack) return false;
 
     if(ev->key == InputKeyOk) {
+        if(ev->type == InputTypeLong) {
+            with_view_model(
+                app->grid,
+                TvGrid * g,
+                {
+                    g->from = sel;
+                    g->msg = NULL;
+                },
+                true);
+            return true;
+        }
         if(ev->type != InputTypeShort) return false;
-        int sel = 0;
-        with_view_model(app->grid, TvGrid * g, { sel = g->sel; }, false);
         int n = tv_type(&app->vault.e[sel]);
         static char msg[32];
         snprintf(msg, sizeof(msg), n < 0 ? "Sin host USB" : "Enviadas %d teclas", n);
@@ -112,7 +174,8 @@ static bool tv_input(InputEvent* ev, void* ctx) {
         app->grid,
         TvGrid * g,
         {
-            g->sel = tv_move(g->sel, app->vault.n, ev->key);
+            g->sel = tv_move(sel, app->vault.n, ev->key);
+            if(from >= 0) tv_shift(&app->vault, sel, g->sel);
             g->msg = NULL;
         },
         true);
@@ -154,7 +217,14 @@ int32_t typevault_app(void* p) {
     app->vd = view_dispatcher_alloc();
     app->grid = view_alloc();
     view_allocate_model(app->grid, ViewModelTypeLocking, sizeof(TvGrid));
-    with_view_model(app->grid, TvGrid * g, { g->vault = &app->vault; }, false);
+    with_view_model(
+        app->grid,
+        TvGrid * g,
+        {
+            g->vault = &app->vault;
+            g->from = -1;
+        },
+        false);
     view_set_context(app->grid, app);
     view_set_draw_callback(app->grid, tv_draw);
     view_set_input_callback(app->grid, tv_input);

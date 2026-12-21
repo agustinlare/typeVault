@@ -221,12 +221,14 @@ TvResult tv_vault_open(TvVault* v, const char* pin) {
 
     Storage* s = furi_record_open(RECORD_STORAGE);
     bool exists = storage_file_exists(s, VAULT_PATH);
+    // Power lost while saving, between removing the old file and the rename: only the tmp is left.
+    bool recover = !exists && storage_file_exists(s, TMP_PATH);
     furi_record_close(RECORD_STORAGE);
 
-    if(exists) {
+    if(exists || recover) {
         r = TvIoError;
-        if(read_file(VAULT_PATH, buf, BUF_MAX, &len) && len >= 52 && !memcmp(buf, "TVV1", 4) &&
-           (len - 36) % 16 == 0) {
+        if(read_file(recover ? TMP_PATH : VAULT_PATH, buf, BUF_MAX, &len) && len >= 52 &&
+           !memcmp(buf, "TVV1", 4) && (len - 36) % 16 == 0) {
             r = TvBadPin;
             uint8_t k[32], kf[32];
             memcpy(v->salt, buf + 4, 16);
@@ -249,11 +251,21 @@ TvResult tv_vault_open(TvVault* v, const char* pin) {
     }
     memset(buf, 0, BUF_MAX);
     free(buf);
+    if(recover) {
+        if(r == TvOk) {
+            s = furi_record_open(RECORD_STORAGE);
+            // The next save overwrites the tmp, so do not go on with it as the only copy.
+            if(storage_common_rename(s, TMP_PATH, VAULT_PATH) != FSE_OK) r = TvIoError;
+            furi_record_close(RECORD_STORAGE);
+        } else {
+            r = TvNoVault; // half-written first import: import.tvi is still there
+        }
+    }
     if(r != TvOk) tv_vault_wipe(v);
     return r;
 }
 
-static TvResult vault_save(TvVault* v, const char* pin) {
+TvResult tv_vault_save(TvVault* v, const char* pin) {
     if(!v->has_salt) {
         furi_hal_random_fill_buf(v->salt, 16);
         v->has_salt = true;
@@ -292,7 +304,7 @@ static TvResult vault_save(TvVault* v, const char* pin) {
         File* f = storage_file_alloc(s);
         ok = storage_file_open(f, TMP_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
              storage_file_write(f, buf, n + 36) == n + 36;
-        storage_file_close(f);
+        ok = storage_file_close(f) && ok; // close flushes: do not drop the old vault if it fails
         storage_file_free(f);
         if(ok) {
             storage_common_remove(s, VAULT_PATH);
@@ -341,7 +353,7 @@ TvResult tv_vault_import(TvVault* v, const char* pin) {
             TvVault* merged = malloc(sizeof(TvVault)); // too big for the 8 KB app stack
             *merged = *v;
             if(parse_records(merged, buf + 36, n, true)) {
-                r = vault_save(merged, pin);
+                r = tv_vault_save(merged, pin);
                 if(r == TvOk) {
                     *v = *merged;
                     wipe_import();
